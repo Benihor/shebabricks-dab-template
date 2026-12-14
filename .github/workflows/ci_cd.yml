@@ -1,0 +1,137 @@
+name: Databricks CI/CD
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: databricks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DATABRICKS_CLI_VERSION: "0.295.0"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint:
+    name: Secret-free static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pinned linters
+        run: python -m pip install ruff==0.8.6 sqlfluff==3.3.0 PyYAML==6.0.2
+      - name: Python lint and tests
+        run: |
+          ruff check src tests
+          python -m unittest discover -s tests -v
+      - name: SQL lint
+        run: sqlfluff lint src --dialect databricks
+      - name: Parse YAML and dashboard JSON
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import yaml
+
+          for path in [Path("databricks.yml"), *Path("resources").glob("*.yml"),
+                       Path(".github/workflows/ci_cd.yml")]:
+              with path.open(encoding="utf-8") as stream:
+                  yaml.safe_load(stream)
+          with Path("src/dashboard/finops.lvdash.json").open(encoding="utf-8") as stream:
+              json.load(stream)
+          PY
+
+  validate_pr:
+    name: Validate dev bundle (secret-free)
+    if: github.event_name == 'pull_request'
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Databricks CLI
+        run: |
+          curl -fsSL "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_amd64.zip" -o /tmp/databricks.zip
+          unzip -q /tmp/databricks.zip -d /tmp/databricks
+          sudo install /tmp/databricks/databricks /usr/local/bin/databricks
+          databricks version
+      - name: Validate dev
+        shell: bash
+        run: |
+          set +e
+          output=$(databricks bundle validate -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID || '0000000000000000' }}" 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if printf '%s' "$output" | grep -q "cannot configure default credentials"; then
+            echo "::notice::Bundle schema loaded successfully; account-dependent validation requires credentials and is deferred to deployment."
+            exit 0
+          fi
+          exit "$status"
+
+  deploy_dev:
+    name: Bootstrap, deploy, and run dev
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: lint
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
+      DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pinned Databricks CLI
+        run: |
+          curl -fsSL "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_amd64.zip" -o /tmp/databricks.zip
+          unzip -q /tmp/databricks.zip -d /tmp/databricks
+          sudo install /tmp/databricks/databricks /usr/local/bin/databricks
+      - name: Ensure account groups
+        run: python src/governance/ensure_account_groups.py
+      - name: Deploy dev
+        run: databricks bundle deploy -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
+      - name: Run medallion job
+        run: databricks bundle run medallion_job -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
+
+  deploy_prod:
+    name: Bootstrap and deploy prod
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: lint
+    runs-on: ubuntu-latest
+    environment: prod
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
+      DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pinned Databricks CLI
+        run: |
+          curl -fsSL "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_amd64.zip" -o /tmp/databricks.zip
+          unzip -q /tmp/databricks.zip -d /tmp/databricks
+          sudo install /tmp/databricks/databricks /usr/local/bin/databricks
+      - name: Ensure account groups
+        run: python src/governance/ensure_account_groups.py
+      - name: Deploy prod without running the job
+        run: databricks bundle deploy -t prod --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"

@@ -1,0 +1,54 @@
+bundle:
+  name: shebabricks-dab-template
+  engine: direct
+  databricks_cli_version: ">= 0.295.0, < 0.296.0"
+
+include:
+  - resources/*.yml
+
+sync:
+  include:
+    - src/data/sample_visits.csv
+    - src/**/*.py
+    - src/**/*.sql
+    - src/**/*.lvdash.json
+
+variables:
+  env:
+    description: Deployment environment.
+    default: dev
+  catalog_name:
+    description: Unity Catalog catalog managed by this target.
+    default: sheba_sandbox_dev
+  domain:
+    description: Data ownership domain used in tags and audit columns.
+    default: clinical_operations
+  cost_center:
+    description: Default cost center used when source data omits it.
+    default: CC-PLATFORM
+  engineer_group:
+    description: Account-level data engineering group.
+    default: data_engineers
+  analyst_group:
+    description: Account-level data analyst group.
+    default: data_analysts
+  warehouse_id:
+    description: Existing Free Edition 2X-Small SQL warehouse ID used by the dashboard.
+
+targets:
+  dev:
+    default: true
+    mode: development
+    variables:
+      env: dev
+      catalog_name: sheba_sandbox_dev
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+
+  prod:
+    mode: production
+    variables:
+      env: prod
+      catalog_name: sheba_sandbox_prod
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}

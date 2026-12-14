@@ -1,0 +1,106 @@
+resources:
+  jobs:
+    medallion_job:
+      name: sheba-visits-${var.env}
+      description: Idempotent bronze-to-gold visits pipeline with per-run telemetry.
+      max_concurrent_runs: 1
+      tags:
+        env: ${var.env}
+        domain: ${var.domain}
+        cost_center: ${var.cost_center}
+      environments:
+        - environment_key: serverless
+          spec:
+            environment_version: "2"
+      tasks:
+        - task_key: bronze
+          environment_key: serverless
+          spark_python_task:
+            python_file: ../src/medallion/pipeline.py
+            parameters:
+              - --phase
+              - bronze
+              - --source
+              - ${workspace.file_path}/src/data/sample_visits.csv
+              - --catalog
+              - ${var.catalog_name}
+              - --env
+              - ${var.env}
+              - --domain
+              - ${var.domain}
+              - --cost-center
+              - ${var.cost_center}
+              - --engineer-group
+              - ${var.engineer_group}
+              - --analyst-group
+              - ${var.analyst_group}
+
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          environment_key: serverless
+          spark_python_task:
+            python_file: ../src/medallion/pipeline.py
+            parameters:
+              - --phase
+              - silver
+              - --catalog
+              - ${var.catalog_name}
+              - --env
+              - ${var.env}
+              - --domain
+              - ${var.domain}
+              - --cost-center
+              - ${var.cost_center}
+              - --engineer-group
+              - ${var.engineer_group}
+              - --analyst-group
+              - ${var.analyst_group}
+
+        - task_key: gold
+          depends_on:
+            - task_key: silver
+          environment_key: serverless
+          spark_python_task:
+            python_file: ../src/medallion/pipeline.py
+            parameters:
+              - --phase
+              - gold
+              - --catalog
+              - ${var.catalog_name}
+              - --env
+              - ${var.env}
+              - --domain
+              - ${var.domain}
+              - --cost-center
+              - ${var.cost_center}
+              - --engineer-group
+              - ${var.engineer_group}
+              - --analyst-group
+              - ${var.analyst_group}
+
+        - task_key: telemetry
+          depends_on:
+            - task_key: gold
+          environment_key: serverless
+          spark_python_task:
+            python_file: ../src/medallion/pipeline.py
+            parameters:
+              - --phase
+              - telemetry
+              - --catalog
+              - ${var.catalog_name}
+              - --env
+              - ${var.env}
+              - --domain
+              - ${var.domain}
+              - --cost-center
+              - ${var.cost_center}
+              - --engineer-group
+              - ${var.engineer_group}
+              - --analyst-group
+              - ${var.analyst_group}
+              - --run-id
+              - "{{job.run_id}}"
+              - --start-time
+              - "{{job.start_time.iso_datetime}}"

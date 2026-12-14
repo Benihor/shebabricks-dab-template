@@ -1,0 +1,10 @@
+resources:
+  dashboards:
+    finops:
+      display_name: Sheba FinOps - ${var.env}
+      file_path: ../src/dashboard/finops.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      embed_credentials: false
+      permissions:
+        - level: CAN_VIEW
+          group_name: ${var.analyst_group}

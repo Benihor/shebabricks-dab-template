@@ -1,0 +1,192 @@
+{
+  "datasets": [
+    {
+      "name": "usage_by_sku",
+      "displayName": "DBU usage by SKU",
+      "queryLines": [
+        "SELECT usage_date, sku_name, SUM(usage_quantity) AS dbu_usage",
+        "FROM system.billing.usage",
+        "WHERE usage_unit = 'DBU'",
+        "GROUP BY usage_date, sku_name"
+      ]
+    },
+    {
+      "name": "tagged_usage",
+      "displayName": "Usage attributed by job tags",
+      "queryLines": [
+        "SELECT COALESCE(custom_tags['env'], 'untagged') AS env,",
+        "       COALESCE(custom_tags['domain'], 'untagged') AS domain,",
+        "       COALESCE(custom_tags['cost_center'], 'untagged') AS cost_center,",
+        "       SUM(usage_quantity) AS dbu_usage",
+        "FROM system.billing.usage",
+        "WHERE usage_unit = 'DBU'",
+        "GROUP BY ALL"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "finops_overview",
+      "displayName": "FinOps Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "total_dbu",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "usage_by_sku",
+                  "fields": [
+                    {
+                      "name": "total_dbu",
+                      "expression": "SUM(`dbu_usage`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "total_dbu",
+                  "displayName": "Total DBU usage"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Total DBU usage"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "dbu_by_sku_over_time",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "usage_by_sku",
+                  "fields": [
+                    {
+                      "name": "usage_date",
+                      "expression": "`usage_date`"
+                    },
+                    {
+                      "name": "sku_name",
+                      "expression": "`sku_name`"
+                    },
+                    {
+                      "name": "dbu_usage",
+                      "expression": "SUM(`dbu_usage`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "usage_date",
+                  "displayName": "Usage date",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "dbu_usage",
+                  "displayName": "DBU usage",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "sku_name",
+                  "displayName": "SKU"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "DBU usage by SKU over time"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 9,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "usage_by_tags",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "tagged_usage",
+                  "fields": [
+                    {
+                      "name": "tag_set",
+                      "expression": "CONCAT(`env`, ' / ', `domain`, ' / ', `cost_center`)"
+                    },
+                    {
+                      "name": "dbu_usage",
+                      "expression": "SUM(`dbu_usage`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "tag_set",
+                  "displayName": "env / domain / cost_center",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "dbu_usage",
+                  "displayName": "DBU usage",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "DBU usage attributed by job tags"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}

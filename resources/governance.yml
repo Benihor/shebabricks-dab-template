@@ -1,0 +1,46 @@
+resources:
+  catalogs:
+    sandbox:
+      name: ${var.catalog_name}
+      comment: Sheba medallion sandbox (${var.env}), managed by ${bundle.name}.
+      grants:
+        - principal: ${var.engineer_group}
+          privileges:
+            - USE_CATALOG
+        - principal: ${var.analyst_group}
+          privileges:
+            - USE_CATALOG
+
+  schemas:
+    bronze:
+      name: bronze
+      catalog_name: ${resources.catalogs.sandbox.name}
+      comment: Raw source-aligned visit data.
+      grants:
+        - principal: ${var.engineer_group}
+          privileges:
+            - USE_SCHEMA
+            - CREATE_TABLE
+
+    silver:
+      name: silver
+      catalog_name: ${resources.catalogs.sandbox.name}
+      comment: Validated and deduplicated visit data.
+      grants:
+        - principal: ${var.engineer_group}
+          privileges:
+            - USE_SCHEMA
+            - CREATE_TABLE
+
+    gold:
+      name: gold
+      catalog_name: ${resources.catalogs.sandbox.name}
+      comment: Analyst-ready aggregates and operational telemetry.
+      grants:
+        - principal: ${var.engineer_group}
+          privileges:
+            - USE_SCHEMA
+            - CREATE_TABLE
+        - principal: ${var.analyst_group}
+          privileges:
+            - USE_SCHEMA

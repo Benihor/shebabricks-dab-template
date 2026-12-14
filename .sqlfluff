@@ -1,0 +1,12 @@
+[sqlfluff]
+dialect = databricks
+templater = raw
+max_line_length = 100
+# Databricks named parameter markers (:name) and IDENTIFIER(:name || ...)
+# are valid in the SQL editor but are not parsed by SQLFluff 3.3. Keep a
+# conservative whitespace lint rather than rewriting executable SQL for a linter.
+ignore = parsing
+rules = LT02,LT03,LT04,LT05
+
+[sqlfluff:indentation]
+tab_space_size = 2
