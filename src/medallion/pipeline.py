@@ -245,11 +245,12 @@ def verify_governance_tags(spark: SparkSession, args: argparse.Namespace) -> Non
 
     catalog_tags = _tag_map(
         spark,
+        # Identifiers are escaped via sql_string; values come from bundle args only.
         f"""
         SELECT tag_name, tag_value
         FROM system.information_schema.catalog_tags
         WHERE catalog_name = {sql_string(catalog)}
-        """,
+        """,  # noqa: S608
     )
     expected_catalog = {**expected_common, "data_classification": "internal"}
     for key in required:
@@ -270,7 +271,7 @@ def verify_governance_tags(spark: SparkSession, args: argparse.Namespace) -> Non
             FROM system.information_schema.schema_tags
             WHERE catalog_name = {sql_string(catalog)}
               AND schema_name = {sql_string(schema)}
-            """,
+            """,  # noqa: S608
         )
         expected = {**expected_common, "data_classification": classification}
         for key in required:
@@ -293,7 +294,7 @@ def verify_governance_tags(spark: SparkSession, args: argparse.Namespace) -> Non
             WHERE catalog_name = {sql_string(catalog)}
               AND schema_name = {sql_string(schema)}
               AND table_name = {sql_string(table)}
-            """,
+            """,  # noqa: S608
         )
         expected = {**expected_common, "data_classification": classification}
         for key in required:
