@@ -131,8 +131,12 @@ def catalog_exists(host: str, token: str, catalog_name: str) -> bool:
         )
         return True
     except EnsureError as exc:
-        if "HTTP 404" in str(exc):
+        text = str(exc)
+        if "HTTP 404" in text:
             return False
+        # 403 USE CATALOG means the catalog exists but this principal lacks access.
+        if "HTTP 403" in text:
+            return True
         raise
 
 
@@ -219,36 +223,40 @@ def tag_catalog_api(
 
 def start_warehouse(host: str, token: str, warehouse_id: str) -> bool:
     """Return True if warehouse is RUNNING; False if serverless is disabled."""
-    path = f"/api/2.0/sql/warehouses/{urllib.parse.quote(warehouse_id)}/start"
+    get_path = f"/api/2.0/sql/warehouses/{urllib.parse.quote(warehouse_id)}"
+    start_path = f"{get_path}/start"
+    info = api_json(host, token, "GET", get_path)
+    if str(info.get("state", "")) == "RUNNING":
+        print(f"SQL warehouse {warehouse_id} already RUNNING")
+        return True
+
     try:
-        api_json(host, token, "POST", path, {})
+        api_json(host, token, "POST", start_path, {})
     except EnsureError as exc:
         message = str(exc)
+        # UI may have started it between GET and POST; re-check.
+        info = api_json(host, token, "GET", get_path)
+        if str(info.get("state", "")) == "RUNNING":
+            return True
         if "Serverless Compute since it is disabled" in message:
             print(
                 "SQL warehouse serverless is disabled in admin settings; "
-                "skipping SQL path (enable Serverless SQL warehouses to use it)."
+                "start the warehouse in the UI, or enable Serverless SQL warehouses."
             )
             return False
         if "CREDIT_EXHAUSTED" in message or "exhausted your available credits" in message:
             raise
-        # Continue to poll; may already be running.
         print(f"Warehouse start notice: {exc}")
 
     deadline = time.time() + 90
     while time.time() < deadline:
-        info = api_json(
-            host,
-            token,
-            "GET",
-            f"/api/2.0/sql/warehouses/{urllib.parse.quote(warehouse_id)}",
-        )
+        info = api_json(host, token, "GET", get_path)
         state = str(info.get("state", ""))
         if state == "RUNNING":
             return True
         if state in {"STOPPED", "STOPPING"}:
             try:
-                api_json(host, token, "POST", path, {})
+                api_json(host, token, "POST", start_path, {})
             except EnsureError:
                 return False
         time.sleep(3)
