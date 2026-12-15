@@ -145,7 +145,8 @@ jobs:
           --catalog-name sheba_sandbox_dev
           --env dev
       - name: Deploy dev
-        run: databricks bundle deploy -t dev --auto-approve --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
+        # --force overwrites dashboards edited in the UI (e.g. SQL fixes) so repo wins
+        run: databricks bundle deploy -t dev --auto-approve --force --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
       - name: Run medallion job
         run: databricks bundle run medallion_job -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
 
@@ -214,4 +215,4 @@ jobs:
           --catalog-name sheba_sandbox_prod
           --env prod
       - name: Deploy prod without running the job
-        run: databricks bundle deploy -t prod --auto-approve --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
+        run: databricks bundle deploy -t prod --auto-approve --force --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
