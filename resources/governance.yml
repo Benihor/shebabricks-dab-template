@@ -6,9 +6,9 @@ resources:
   # Reviewed grants below never include the system group `account users`.
   # Default Storage grants `account users` ALL PRIVILEGES on the *catalog*;
   # bronze/silver inherit it (SHOW GRANTS Object Type = CATALOG). Schema/table
-  # REVOKEs cannot clear that. ensure_catalogs.py + medallion revoke at catalog
-  # level after preserving USE CATALOG for data_engineers, data_analysts, and
-  # db_deployer. If the SP lacks MANAGE, run harden_catalog_access.sql as owner.
+  # REVOKEs cannot clear that. CI does not attempt catalog-level REVOKE (SP
+  # lacks MANAGE). Catalog owner runs harden_catalog_access.sql once (SP
+  # principal = Application ID / DATABRICKS_CLIENT_ID, sandbox-scoped only).
   schemas:
     bronze:
       name: bronze

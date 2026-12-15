@@ -103,42 +103,20 @@ def grant_table_access(
         spark.sql(f"GRANT SELECT ON TABLE {full_name} TO {analyst}")
 
 
-DEPLOYER_PRINCIPAL = "db_deployer"
-
-
 def revoke_account_users(spark: SparkSession, object_kind: str, full_name: str) -> None:
-    """Revoke ``account users`` privileges on a securable (catalog/schema/table)."""
+    """Revoke direct ``account users`` privileges on schema/table only.
+
+    Catalog-level REVOKE is owner-only (see harden_catalog_access.sql). The job
+    must not attempt catalog REVOKE — db_deployer lacks MANAGE on the sandbox.
+    """
     spark.sql(f"REVOKE ALL PRIVILEGES ON {object_kind} {full_name} FROM `account users`")
 
 
-def preserve_use_catalog(spark: SparkSession, catalog: str, *principals: str) -> None:
-    """Grant USE CATALOG to required principals before stripping account users."""
-    cat = identifier(catalog)
-    for principal in principals:
-        spark.sql(f"GRANT USE CATALOG ON CATALOG {cat} TO `{principal}`")
-
-
-def harden_non_gold_access(
-    spark: SparkSession,
-    catalog: str,
-    schema: str,
-    table: str,
-    *,
-    engineer_group: str,
-    analyst_group: str,
-) -> None:
-    """Fix catalog-inherited ``account users`` ALL before child cleanup.
-
-    SHOW GRANTS on bronze/silver reports Object Type = CATALOG when the grant
-    is inherited. Schema/table REVOKEs alone cannot clear it.
-    """
+def harden_non_gold_access(spark: SparkSession, catalog: str, schema: str, table: str) -> None:
+    """Best-effort direct child cleanup after owner catalog harden."""
     cat = identifier(catalog)
     sch = identifier(schema)
     tbl = table_name(catalog, schema, table)
-    preserve_use_catalog(
-        spark, catalog, engineer_group, analyst_group, DEPLOYER_PRINCIPAL
-    )
-    revoke_account_users(spark, "CATALOG", cat)
     revoke_account_users(spark, "SCHEMA", f"{cat}.{sch}")
     revoke_account_users(spark, "TABLE", tbl)
 
@@ -190,14 +168,7 @@ def bronze(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=False,
     )
-    harden_non_gold_access(
-        spark,
-        args.catalog,
-        "bronze",
-        "sample_visits",
-        engineer_group=args.engineer_group,
-        analyst_group=args.analyst_group,
-    )
+    harden_non_gold_access(spark, args.catalog, "bronze", "sample_visits")
 
 
 def silver(spark: SparkSession, args: argparse.Namespace) -> None:
@@ -254,15 +225,7 @@ def silver(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=False,
     )
-    harden_non_gold_access(
-        spark,
-        args.catalog,
-        "silver",
-        "sample_visits_clean",
-        engineer_group=args.engineer_group,
-        analyst_group=args.analyst_group,
-    )
-
+    harden_non_gold_access(spark, args.catalog, "silver", "sample_visits_clean")
 
 def validate_outputs(spark: SparkSession, catalog: str) -> None:
     bronze_count = spark.table(table_name(catalog, "bronze", "sample_visits")).count()

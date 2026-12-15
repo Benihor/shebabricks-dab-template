@@ -199,12 +199,12 @@ The bundle creates `sheba_sandbox_dev` or `sheba_sandbox_prod`, each with
   permissions endpoint.
 - Default Storage often grants `account users` **ALL PRIVILEGES on the catalog**.
   Bronze/silver then inherit that grant (`SHOW GRANTS` Object Type = `CATALOG`).
-  Schema/table `REVOKE`s cannot remove it. The bundle never grants `account users`;
-  `ensure_catalogs.py` and the medallion job preserve `USE CATALOG` for
-  `data_engineers`, `data_analysts`, and `db_deployer`, then
-  `REVOKE ALL PRIVILEGES ON CATALOG ... FROM \`account users\``. If `db_deployer`
-  lacks catalog `MANAGE`/`Owner`, run `src/governance/harden_catalog_access.sql`
-  once as the catalog owner (catalog-scoped only; no account-wide SP elevation).
+  Schema/table `REVOKE`s cannot remove it. CI does **not** attempt catalog-level
+  `REVOKE` (`db_deployer` lacks `MANAGE`). As catalog owner, run
+  `src/governance/harden_catalog_access.sql` once: it grants `USE CATALOG` to
+  the reviewed groups, grants sandbox-scoped deploy privileges to the SP
+  **Application ID** (same UUID as `DATABRICKS_CLIENT_ID`, not the display name),
+  then revokes catalog `account users` ALL. No account-wide SP elevation.
 
 Run `src/governance/verify_grants.sql` with `catalog_name`, `engineer_group`,
 and `analyst_group`. Results 2–4 and 7 must be empty. Result 5 must show no

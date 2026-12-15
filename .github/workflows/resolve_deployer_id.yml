@@ -1,0 +1,36 @@
+name: Resolve deployer Application ID
+
+# Fills <<DEPLOYER_APPLICATION_ID>> in harden_catalog_access.sql from
+# DATABRICKS_CLIENT_ID (db_deployer Application ID). Does not print the value.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fill_application_id:
+    name: Fill Application ID into harden SQL
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Render harden_catalog_access.sql
+        run: python src/governance/render_harden_catalog_access.py
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/governance/harden_catalog_access.sql
+          if git diff --staged --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Fill db_deployer Application ID into harden_catalog_access.sql"
+          git push
