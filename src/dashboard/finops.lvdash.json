@@ -4,9 +4,9 @@
       "name": "usage_by_sku",
       "displayName": "DBU usage by SKU",
       "queryLines": [
-        "SELECT usage_date, sku_name, SUM(usage_quantity) AS dbu_usage",
-        "FROM system.billing.usage",
-        "WHERE usage_unit = 'DBU'",
+        "SELECT usage_date, sku_name, SUM(usage_quantity) AS dbu_usage ",
+        "FROM system.billing.usage ",
+        "WHERE usage_unit = 'DBU' ",
         "GROUP BY usage_date, sku_name"
       ]
     },
@@ -14,12 +14,12 @@
       "name": "tagged_usage",
       "displayName": "Usage attributed by job tags",
       "queryLines": [
-        "SELECT COALESCE(custom_tags['env'], 'untagged') AS env,",
-        "       COALESCE(custom_tags['domain'], 'untagged') AS domain,",
-        "       COALESCE(custom_tags['cost_center'], 'untagged') AS cost_center,",
-        "       SUM(usage_quantity) AS dbu_usage",
-        "FROM system.billing.usage",
-        "WHERE usage_unit = 'DBU'",
+        "SELECT COALESCE(custom_tags['env'], 'untagged') AS env, ",
+        "COALESCE(custom_tags['domain'], 'untagged') AS domain, ",
+        "COALESCE(custom_tags['cost_center'], 'untagged') AS cost_center, ",
+        "SUM(usage_quantity) AS dbu_usage ",
+        "FROM system.billing.usage ",
+        "WHERE usage_unit = 'DBU' ",
         "GROUP BY ALL"
       ]
     }
