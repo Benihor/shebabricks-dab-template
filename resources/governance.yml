@@ -2,6 +2,11 @@ resources:
   # Catalogs are created by src/governance/ensure_catalogs.py (SQL) because the
   # Unity Catalog Catalogs API cannot create Default Storage catalogs on Free
   # Edition. Schemas remain declarative bundle resources.
+  #
+  # Reviewed grants below never include the system group `account users`.
+  # Default Storage / UI-created catalogs may still receive direct ALL PRIVILEGES
+  # for `account users`; ensure_catalogs.py and the medallion job revoke those
+  # on bronze/silver (and catalog ALL) without touching deployer entitlements.
   schemas:
     bronze:
       name: bronze

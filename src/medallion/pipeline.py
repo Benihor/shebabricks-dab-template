@@ -103,6 +103,24 @@ def grant_table_access(
         spark.sql(f"GRANT SELECT ON TABLE {full_name} TO {analyst}")
 
 
+def revoke_account_users(spark: SparkSession, object_kind: str, full_name: str) -> None:
+    """Remove Default Storage / UI broad grants to the system group ``account users``.
+
+    Those grants are direct (shown as grantee ``account users`` in
+    information_schema), not nested SCIM inheritance. They are not declared in
+    resources/governance.yml. Deployer and reviewed group grants are untouched.
+    """
+    spark.sql(f"REVOKE ALL PRIVILEGES ON {object_kind} {full_name} FROM `account users`")
+
+
+def harden_non_gold_access(spark: SparkSession, catalog: str, schema: str, table: str) -> None:
+    cat = identifier(catalog)
+    sch = identifier(schema)
+    tbl = table_name(catalog, schema, table)
+    revoke_account_users(spark, "SCHEMA", f"{cat}.{sch}")
+    revoke_account_users(spark, "TABLE", tbl)
+
+
 def write_table(dataframe: DataFrame, full_name: str) -> None:
     (
         dataframe.write.format("delta")
@@ -150,6 +168,7 @@ def bronze(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=False,
     )
+    harden_non_gold_access(spark, args.catalog, "bronze", "sample_visits")
 
 
 def silver(spark: SparkSession, args: argparse.Namespace) -> None:
@@ -206,6 +225,7 @@ def silver(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=False,
     )
+    harden_non_gold_access(spark, args.catalog, "silver", "sample_visits_clean")
 
 
 def validate_outputs(spark: SparkSession, catalog: str) -> None:

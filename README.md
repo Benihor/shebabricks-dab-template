@@ -197,6 +197,12 @@ The bundle creates `sheba_sandbox_dev` or `sheba_sandbox_prod`, each with
   gold tables only. It receives no bronze/silver schema or table access.
 - The SCIM bootstrap creates identities only. It contains no grants or
   permissions endpoint.
+- `account users` ALL PRIVILEGES on bronze/silver (seen in verify_grants result 5)
+  is a **direct** platform/UI Default Storage grant, not nested group
+  inheritance. The bundle never grants it; `ensure_catalogs.py` and the
+  medallion bronze/silver tasks `REVOKE ALL PRIVILEGES ... FROM \`account users\``
+  on the catalog, those schemas, and their tables. Deployer and
+  `data_engineers` / `data_analysts` grants are preserved.
 
 Run `src/governance/verify_grants.sql` in the SQL editor with parameters
 `catalog_name`, `engineer_group`, and `analyst_group`. Inspect the complete
