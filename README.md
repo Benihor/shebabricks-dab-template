@@ -238,19 +238,22 @@ source is `src/dashboard/finops.lvdash.json` and must be tested by deployment
 because Databricks publishes export examples rather than a standalone JSON
 Schema for every dashboard serialization version.
 
-The dashboard queries real `system.billing.usage`; it never inserts fake billing
-data. `usage_quantity` with `usage_unit = 'DBU'` is aggregated by date and SKU.
-`custom_tags` is a SQL `MAP`, accessed as `custom_tags['env']`,
-`custom_tags['domain']`, and `custom_tags['cost_center']`. Billing records can
-arrive hours after usage.
+The dashboard has two attribution paths:
 
-The job resource has `env`, `domain`, and `cost_center` job tags. Classic job
-tags propagate to billing records, but current serverless Databricks tagging is
-controlled by serverless usage policies. Free Edition does not expose the
-account-level policy setup needed to guarantee those keys in `custom_tags`, so
-the dashboard labels missing keys as `untagged`. On a paid account, configure a
-serverless usage policy with the same three tags and assign it to the job;
-policy creation is deliberately not fabricated here as a Free Edition feature.
+1. **DBU by SKU over time** — real `system.billing.usage` rows
+   (`usage_unit = 'DBU'`), never fabricated billing.
+2. **Tag attribution** — `sheba_sandbox_dev.gold.finops_telemetry`, which stores
+   the job’s `env` / `domain` / `cost_center` and `simulated_dbu_cost` on every
+   run. This is intentional: serverless job tags do **not** reliably appear in
+   `system.billing.usage.custom_tags` without account-level serverless usage
+   policies, which Free Edition does not expose. Charting `custom_tags` here
+   collapsed to a single `untagged` bar, which misrepresents attribution. The
+   telemetry table is the honest Free Edition chargeback proxy; `simulated_dbu_cost`
+   is still a teaching estimate, not an invoice.
+
+On a full account, configure a serverless usage policy with the same three tags
+and you can additionally chart `custom_tags['env'|'domain'|'cost_center']` from
+`system.billing.usage`.
 
 At enterprise scale, `system.billing.usage` supports Databricks chargeback by
 SKU/workload/tag. These tags can align with AWS cost-allocation dimensions, but

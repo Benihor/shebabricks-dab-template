@@ -12,15 +12,14 @@
     },
     {
       "name": "tagged_usage",
-      "displayName": "Usage attributed by job tags",
+      "displayName": "Per-run cost attributed by job tags",
       "queryLines": [
-        "SELECT COALESCE(custom_tags['env'], 'untagged') AS env, ",
-        "COALESCE(custom_tags['domain'], 'untagged') AS domain, ",
-        "COALESCE(custom_tags['cost_center'], 'untagged') AS cost_center, ",
-        "SUM(usage_quantity) AS dbu_usage ",
-        "FROM system.billing.usage ",
-        "WHERE usage_unit = 'DBU' ",
-        "GROUP BY ALL"
+        "SELECT target_env AS env, ",
+        "domain, ",
+        "cost_center, ",
+        "SUM(simulated_dbu_cost) AS dbu_usage ",
+        "FROM sheba_sandbox_dev.gold.finops_telemetry ",
+        "GROUP BY target_env, domain, cost_center"
       ]
     }
   ],
@@ -174,7 +173,7 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "DBU usage attributed by job tags"
+                "title": "Simulated DBU by job tags (finops_telemetry)"
               }
             }
           },
