@@ -1,9 +1,7 @@
-"""Create target catalogs via SQL when DAB catalog resources cannot use Default Storage.
+"""Ensure target catalogs exist for Free Edition / Default Storage workspaces.
 
-Free Edition enables Default Storage but rejects Unity Catalog Catalogs API creates
-without a metastore storage root. SQL ``CREATE CATALOG`` works; this script uses the
-workspace SQL Statement Execution API. It performs no grant API calls beyond SQL
-GRANT USE CATALOG for the two allowlisted account groups.
+Prefers the Unity Catalog Catalogs + Permissions APIs (no SQL warehouse).
+Falls back to SQL ``CREATE CATALOG`` only when a warehouse can run.
 """
 
 from __future__ import annotations
@@ -75,8 +73,7 @@ def http_error_detail(exc: urllib.error.HTTPError) -> str:
     try:
         raw = exc.read().decode("utf-8", errors="replace")
     except OSError:
-        return exc.reason
-    # Keep detail short and avoid dumping large payloads.
+        return str(exc.reason)
     return raw[:500].replace("\n", " ")
 
 
@@ -88,6 +85,7 @@ def api_json(
     body: dict[str, Any] | None = None,
     *,
     timeout: int = 60,
+    ok_statuses: set[int] | None = None,
 ) -> dict[str, Any]:
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(
@@ -107,6 +105,12 @@ def api_json(
                 return {}
             decoded = json.loads(payload)
     except urllib.error.HTTPError as exc:
+        if ok_statuses and exc.code in ok_statuses:
+            try:
+                raw = exc.read()
+                return json.loads(raw) if raw else {}
+            except (OSError, json.JSONDecodeError):
+                return {}
         raise EnsureError(
             f"{method} {path} returned HTTP {exc.code}: {http_error_detail(exc)}"
         ) from None
@@ -117,16 +121,121 @@ def api_json(
     return decoded
 
 
-def start_warehouse(host: str, token: str, warehouse_id: str) -> None:
+def catalog_exists(host: str, token: str, catalog_name: str) -> bool:
+    try:
+        api_json(
+            host,
+            token,
+            "GET",
+            f"/api/2.1/unity-catalog/catalogs/{urllib.parse.quote(catalog_name)}",
+        )
+        return True
+    except EnsureError as exc:
+        if "HTTP 404" in str(exc):
+            return False
+        raise
+
+
+def create_catalog_api(host: str, token: str, catalog_name: str, comment: str) -> None:
+    if catalog_exists(host, token, catalog_name):
+        print(f"Catalog {catalog_name!r} already exists")
+        return
+    api_json(
+        host,
+        token,
+        "POST",
+        "/api/2.1/unity-catalog/catalogs",
+        {"name": catalog_name, "comment": comment},
+    )
+    print(f"Created catalog {catalog_name!r} via Unity Catalog API")
+
+
+def grant_use_catalog_api(host: str, token: str, catalog_name: str, principal: str) -> None:
+    api_json(
+        host,
+        token,
+        "PATCH",
+        f"/api/2.1/unity-catalog/permissions/catalog/{urllib.parse.quote(catalog_name)}",
+        {"changes": [{"principal": principal, "add": ["USE_CATALOG"]}]},
+    )
+
+
+def tag_catalog_api(
+    host: str,
+    token: str,
+    catalog_name: str,
+    env: str,
+    domain: str,
+    cost_center: str,
+) -> None:
+    # Newer workspaces accept tags on update; ignore if unsupported.
+    try:
+        api_json(
+            host,
+            token,
+            "PATCH",
+            f"/api/2.1/unity-catalog/catalogs/{urllib.parse.quote(catalog_name)}",
+            {
+                "comment": f"Sheba medallion sandbox ({env})",
+            },
+        )
+        api_json(
+            host,
+            token,
+            "POST",
+            "/api/2.1/unity-catalog/tags/assign",
+            {
+                "tag_assignments": [
+                    {
+                        "securable_type": "catalog",
+                        "securable_name": catalog_name,
+                        "tag_key": "env",
+                        "tag_value": env,
+                    },
+                    {
+                        "securable_type": "catalog",
+                        "securable_name": catalog_name,
+                        "tag_key": "domain",
+                        "tag_value": domain,
+                    },
+                    {
+                        "securable_type": "catalog",
+                        "securable_name": catalog_name,
+                        "tag_key": "cost_center",
+                        "tag_value": cost_center,
+                    },
+                    {
+                        "securable_type": "catalog",
+                        "securable_name": catalog_name,
+                        "tag_key": "data_classification",
+                        "tag_value": "internal",
+                    },
+                ]
+            },
+        )
+    except EnsureError as exc:
+        print(f"Catalog tag assignment skipped or partial: {exc}")
+
+
+def start_warehouse(host: str, token: str, warehouse_id: str) -> bool:
+    """Return True if warehouse is RUNNING; False if serverless is disabled."""
     path = f"/api/2.0/sql/warehouses/{urllib.parse.quote(warehouse_id)}/start"
     try:
         api_json(host, token, "POST", path, {})
     except EnsureError as exc:
-        # Already running is fine; other errors must surface.
-        if "already" not in str(exc).lower() and "RUNNING" not in str(exc):
-            # 400 with state messages still worth retrying GET.
-            pass
-    deadline = time.time() + 120
+        message = str(exc)
+        if "Serverless Compute since it is disabled" in message:
+            print(
+                "SQL warehouse serverless is disabled in admin settings; "
+                "skipping SQL path (enable Serverless SQL warehouses to use it)."
+            )
+            return False
+        if "CREDIT_EXHAUSTED" in message or "exhausted your available credits" in message:
+            raise
+        # Continue to poll; may already be running.
+        print(f"Warehouse start notice: {exc}")
+
+    deadline = time.time() + 90
     while time.time() < deadline:
         info = api_json(
             host,
@@ -136,11 +245,14 @@ def start_warehouse(host: str, token: str, warehouse_id: str) -> None:
         )
         state = str(info.get("state", ""))
         if state == "RUNNING":
-            return
-        if state in {"STOPPED", "DELETED"}:
-            api_json(host, token, "POST", path, {})
+            return True
+        if state in {"STOPPED", "STOPPING"}:
+            try:
+                api_json(host, token, "POST", path, {})
+            except EnsureError:
+                return False
         time.sleep(3)
-    raise EnsureError(f"SQL warehouse {warehouse_id} did not become RUNNING in time")
+    return False
 
 
 def run_sql(host: str, token: str, warehouse_id: str, statement: str) -> dict[str, Any]:
@@ -157,9 +269,6 @@ def run_sql(host: str, token: str, warehouse_id: str, statement: str) -> dict[st
         },
         timeout=60,
     )
-    if not isinstance(payload, dict):
-        raise EnsureError("SQL statement API returned non-object JSON")
-
     status = payload.get("status", {})
     state = status.get("state") if isinstance(status, dict) else None
     statement_id = payload.get("statement_id")
@@ -199,6 +308,25 @@ def ensure_catalog(
     if {engineer, analyst} != ALLOWED_GROUPS:
         raise EnsureError("Group names must be exactly data_engineers and data_analysts")
 
+    comment = f"Sheba medallion sandbox ({env}), managed by shebabricks-dab-template."
+    try:
+        create_catalog_api(host, token, catalog_name, comment)
+        grant_use_catalog_api(host, token, catalog_name, engineer)
+        grant_use_catalog_api(host, token, catalog_name, analyst)
+        tag_catalog_api(host, token, catalog_name, env, domain, cost_center)
+        print(f"Ensured catalog {catalog_name!r} via Unity Catalog APIs")
+        return
+    except EnsureError as api_error:
+        print(f"UC API path failed ({api_error}); trying SQL warehouse fallback")
+
+    if not start_warehouse(host, token, warehouse_id):
+        raise EnsureError(
+            "Could not create catalog via UC API, and SQL warehouse serverless is "
+            "unavailable. In Databricks: Settings → SQL warehouses (or Compute) → "
+            "enable Serverless, or create the catalogs in Catalog Explorer with "
+            "'Use default storage', then re-run CI."
+        ) from None
+
     run_sql(host, token, warehouse_id, f"CREATE CATALOG IF NOT EXISTS `{catalog_name}`")
     run_sql(
         host,
@@ -220,7 +348,7 @@ def ensure_catalog(
         warehouse_id,
         f"GRANT USE CATALOG ON CATALOG `{catalog_name}` TO `{analyst}`",
     )
-    print(f"Ensured catalog {catalog_name!r} with USE CATALOG for allowlisted groups")
+    print(f"Ensured catalog {catalog_name!r} via SQL")
 
 
 def parse_args() -> argparse.Namespace:
@@ -241,7 +369,6 @@ def main() -> int:
         host, required_env("DATABRICKS_CLIENT_ID"), required_env("DATABRICKS_CLIENT_SECRET")
     )
     warehouse_id = required_env("DATABRICKS_WAREHOUSE_ID")
-    start_warehouse(host, token, warehouse_id)
     ensure_catalog(
         host,
         token,
