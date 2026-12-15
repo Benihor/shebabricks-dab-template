@@ -14,17 +14,20 @@
       "name": "tagged_usage",
       "displayName": "Per-run cost attributed by job tags",
       "queryLines": [
-        "SELECT 'env' AS tag_key, target_env AS tag_value, ",
+        "SELECT CONCAT('env: ', target_env) AS tag_label, ",
+        "'env' AS tag_key, ",
         "SUM(simulated_dbu_cost) AS dbu_usage ",
         "FROM sheba_sandbox_dev.gold.finops_telemetry ",
         "GROUP BY target_env ",
         "UNION ALL ",
-        "SELECT 'domain' AS tag_key, domain AS tag_value, ",
+        "SELECT CONCAT('domain: ', domain) AS tag_label, ",
+        "'domain' AS tag_key, ",
         "SUM(simulated_dbu_cost) AS dbu_usage ",
         "FROM sheba_sandbox_dev.gold.finops_telemetry ",
         "GROUP BY domain ",
         "UNION ALL ",
-        "SELECT 'cost_center' AS tag_key, cost_center AS tag_value, ",
+        "SELECT CONCAT('cost_center: ', cost_center) AS tag_label, ",
+        "'cost_center' AS tag_key, ",
         "SUM(simulated_dbu_cost) AS dbu_usage ",
         "FROM sheba_sandbox_dev.gold.finops_telemetry ",
         "GROUP BY cost_center"
@@ -149,7 +152,7 @@
                   "fields": [
                     {
                       "name": "tag_label",
-                      "expression": "CONCAT(`tag_key`, ': ', `tag_value`)"
+                      "expression": "`tag_label`"
                     },
                     {
                       "name": "tag_key",
@@ -157,10 +160,10 @@
                     },
                     {
                       "name": "dbu_usage",
-                      "expression": "SUM(`dbu_usage`)"
+                      "expression": "`dbu_usage`"
                     }
                   ],
-                  "disaggregated": false
+                  "disaggregated": true
                 }
               }
             ],
