@@ -58,25 +58,21 @@ def apply_tags(
     assignments = ", ".join(
         f"{sql_string(key)} = {sql_string(value)}" for key, value in tags.items()
     )
-    try:
-        spark.sql(f"ALTER {object_type} {object_name} SET TAGS ({assignments})")
-    except Exception as exc:  # noqa: BLE001 — UC APPLY TAG gaps after account users revoke
-        message = str(exc)
-        if "PERMISSION_DENIED" in message or "APPLY TAG" in message:
-            print(f"WARNING: could not tag {object_type} {object_name}: {exc}")
-            return
-        raise
+    spark.sql(f"ALTER {object_type} {object_name} SET TAGS ({assignments})")
 
 
 def tag_governance_objects(spark: SparkSession, args: argparse.Namespace) -> None:
-    """Tag schemas owned/managed by the job.
-
-    Catalog-level SET TAGS requires APPLY TAG (or MANAGE) on the catalog. After
-    removing Default Storage ``account users`` ALL, db_deployer often lacks that
-    privilege; catalog tags stay with ensure_catalogs / owner. Schema tags still
-    run here when the SP can alter those schemas.
-    """
+    """Tag catalog and medallion schemas (requires APPLY TAG on the catalog)."""
     catalog = identifier(args.catalog)
+    apply_tags(
+        spark,
+        "CATALOG",
+        catalog,
+        env=args.env,
+        domain=args.domain,
+        cost_center=args.cost_center,
+        classification="internal",
+    )
     for schema, classification in (
         ("bronze", "restricted"),
         ("silver", "restricted"),
@@ -232,7 +228,91 @@ def silver(spark: SparkSession, args: argparse.Namespace) -> None:
     )
     harden_non_gold_access(spark, args.catalog, "silver", "sample_visits_clean")
 
-def validate_outputs(spark: SparkSession, catalog: str) -> None:
+def _tag_map(spark: SparkSession, sql: str) -> dict[str, str]:
+    return {row["tag_name"]: row["tag_value"] for row in spark.sql(sql).collect()}
+
+
+def verify_governance_tags(spark: SparkSession, args: argparse.Namespace) -> None:
+    """Require env/domain/cost_center/data_classification on catalog, schemas, tables."""
+    catalog = args.catalog
+    required = ("env", "domain", "cost_center", "data_classification")
+    expected_common = {
+        "env": args.env,
+        "domain": args.domain,
+        "cost_center": args.cost_center,
+    }
+    failures: list[str] = []
+
+    catalog_tags = _tag_map(
+        spark,
+        f"""
+        SELECT tag_name, tag_value
+        FROM system.information_schema.catalog_tags
+        WHERE catalog_name = {sql_string(catalog)}
+        """,
+    )
+    expected_catalog = {**expected_common, "data_classification": "internal"}
+    for key in required:
+        if catalog_tags.get(key) != expected_catalog[key]:
+            failures.append(
+                f"catalog tag {key}={catalog_tags.get(key)!r}, expected {expected_catalog[key]!r}"
+            )
+
+    for schema, classification in (
+        ("bronze", "restricted"),
+        ("silver", "restricted"),
+        ("gold", "internal"),
+    ):
+        schema_tags = _tag_map(
+            spark,
+            f"""
+            SELECT tag_name, tag_value
+            FROM system.information_schema.schema_tags
+            WHERE catalog_name = {sql_string(catalog)}
+              AND schema_name = {sql_string(schema)}
+            """,
+        )
+        expected = {**expected_common, "data_classification": classification}
+        for key in required:
+            if schema_tags.get(key) != expected[key]:
+                failures.append(
+                    f"schema {schema} tag {key}={schema_tags.get(key)!r}, "
+                    f"expected {expected[key]!r}"
+                )
+
+    for schema, table, classification in (
+        ("bronze", "sample_visits", "restricted"),
+        ("silver", "sample_visits_clean", "restricted"),
+        ("gold", "daily_visit_counts", "internal"),
+    ):
+        table_tags = _tag_map(
+            spark,
+            f"""
+            SELECT tag_name, tag_value
+            FROM system.information_schema.table_tags
+            WHERE catalog_name = {sql_string(catalog)}
+              AND schema_name = {sql_string(schema)}
+              AND table_name = {sql_string(table)}
+            """,
+        )
+        expected = {**expected_common, "data_classification": classification}
+        for key in required:
+            if table_tags.get(key) != expected[key]:
+                failures.append(
+                    f"table {schema}.{table} tag {key}={table_tags.get(key)!r}, "
+                    f"expected {expected[key]!r}"
+                )
+
+    if failures:
+        raise ValueError("Tag verification failed: " + "; ".join(failures))
+    print(
+        "Tag verification passed: catalog, bronze/silver/gold schemas, "
+        "and medallion tables have env/domain/cost_center/data_classification"
+    )
+
+
+def validate_outputs(spark: SparkSession, args: argparse.Namespace) -> None:
+    catalog = args.catalog
     bronze_count = spark.table(table_name(catalog, "bronze", "sample_visits")).count()
     silver_count = spark.table(table_name(catalog, "silver", "sample_visits_clean")).count()
     gold = spark.table(table_name(catalog, "gold", "daily_visit_counts"))
@@ -254,6 +334,7 @@ def validate_outputs(spark: SparkSession, catalog: str) -> None:
     if failures:
         raise ValueError("Acceptance validation failed: " + "; ".join(failures))
     print("Acceptance validation passed: bronze=60, silver=55, gold_sum=55, gold_null_tags=0")
+    verify_governance_tags(spark, args)
 
 
 def gold(spark: SparkSession, args: argparse.Namespace) -> None:
@@ -282,7 +363,7 @@ def gold(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=True,
     )
-    validate_outputs(spark, args.catalog)
+    validate_outputs(spark, args)
 
 
 def parse_start_time(value: str) -> datetime:
