@@ -10,21 +10,21 @@
 -- (same value as Settings → Service principals → db_deployer → Application ID).
 
 -- Deployer Application ID (OAuth client id):
--- <<DEPLOYER_APPLICATION_ID>>
+-- 2a1b8c4d-d62e-4720-9112-224917098808
 
 -- 1. Preserve reviewed group access before stripping Default Storage openness.
 GRANT USE CATALOG ON CATALOG `sheba_sandbox_dev` TO `data_engineers`;
 GRANT USE CATALOG ON CATALOG `sheba_sandbox_dev` TO `data_analysts`;
 
 -- 2. Preserve deployment permissions for db_deployer (Application ID) on this catalog only.
-GRANT USE CATALOG ON CATALOG `sheba_sandbox_dev` TO `<<DEPLOYER_APPLICATION_ID>>`;
-GRANT CREATE SCHEMA ON CATALOG `sheba_sandbox_dev` TO `<<DEPLOYER_APPLICATION_ID>>`;
+GRANT USE CATALOG ON CATALOG `sheba_sandbox_dev` TO `2a1b8c4d-d62e-4720-9112-224917098808`;
+GRANT CREATE SCHEMA ON CATALOG `sheba_sandbox_dev` TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 GRANT USE SCHEMA, CREATE TABLE ON SCHEMA `sheba_sandbox_dev`.`bronze`
-  TO `<<DEPLOYER_APPLICATION_ID>>`;
+  TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 GRANT USE SCHEMA, CREATE TABLE ON SCHEMA `sheba_sandbox_dev`.`silver`
-  TO `<<DEPLOYER_APPLICATION_ID>>`;
+  TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 GRANT USE SCHEMA, CREATE TABLE ON SCHEMA `sheba_sandbox_dev`.`gold`
-  TO `<<DEPLOYER_APPLICATION_ID>>`;
+  TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 
 -- 3. Remove the catalog grant that bronze/silver inherit.
 REVOKE ALL PRIVILEGES ON CATALOG `sheba_sandbox_dev` FROM `account users`;
