@@ -103,20 +103,42 @@ def grant_table_access(
         spark.sql(f"GRANT SELECT ON TABLE {full_name} TO {analyst}")
 
 
-def revoke_account_users(spark: SparkSession, object_kind: str, full_name: str) -> None:
-    """Remove Default Storage / UI broad grants to the system group ``account users``.
+DEPLOYER_PRINCIPAL = "db_deployer"
 
-    Those grants are direct (shown as grantee ``account users`` in
-    information_schema), not nested SCIM inheritance. They are not declared in
-    resources/governance.yml. Deployer and reviewed group grants are untouched.
-    """
+
+def revoke_account_users(spark: SparkSession, object_kind: str, full_name: str) -> None:
+    """Revoke ``account users`` privileges on a securable (catalog/schema/table)."""
     spark.sql(f"REVOKE ALL PRIVILEGES ON {object_kind} {full_name} FROM `account users`")
 
 
-def harden_non_gold_access(spark: SparkSession, catalog: str, schema: str, table: str) -> None:
+def preserve_use_catalog(spark: SparkSession, catalog: str, *principals: str) -> None:
+    """Grant USE CATALOG to required principals before stripping account users."""
+    cat = identifier(catalog)
+    for principal in principals:
+        spark.sql(f"GRANT USE CATALOG ON CATALOG {cat} TO `{principal}`")
+
+
+def harden_non_gold_access(
+    spark: SparkSession,
+    catalog: str,
+    schema: str,
+    table: str,
+    *,
+    engineer_group: str,
+    analyst_group: str,
+) -> None:
+    """Fix catalog-inherited ``account users`` ALL before child cleanup.
+
+    SHOW GRANTS on bronze/silver reports Object Type = CATALOG when the grant
+    is inherited. Schema/table REVOKEs alone cannot clear it.
+    """
     cat = identifier(catalog)
     sch = identifier(schema)
     tbl = table_name(catalog, schema, table)
+    preserve_use_catalog(
+        spark, catalog, engineer_group, analyst_group, DEPLOYER_PRINCIPAL
+    )
+    revoke_account_users(spark, "CATALOG", cat)
     revoke_account_users(spark, "SCHEMA", f"{cat}.{sch}")
     revoke_account_users(spark, "TABLE", tbl)
 
@@ -168,7 +190,14 @@ def bronze(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=False,
     )
-    harden_non_gold_access(spark, args.catalog, "bronze", "sample_visits")
+    harden_non_gold_access(
+        spark,
+        args.catalog,
+        "bronze",
+        "sample_visits",
+        engineer_group=args.engineer_group,
+        analyst_group=args.analyst_group,
+    )
 
 
 def silver(spark: SparkSession, args: argparse.Namespace) -> None:
@@ -225,7 +254,14 @@ def silver(spark: SparkSession, args: argparse.Namespace) -> None:
         analyst_group=args.analyst_group,
         analyst_read=False,
     )
-    harden_non_gold_access(spark, args.catalog, "silver", "sample_visits_clean")
+    harden_non_gold_access(
+        spark,
+        args.catalog,
+        "silver",
+        "sample_visits_clean",
+        engineer_group=args.engineer_group,
+        analyst_group=args.analyst_group,
+    )
 
 
 def validate_outputs(spark: SparkSession, catalog: str) -> None:

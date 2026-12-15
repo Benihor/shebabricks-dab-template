@@ -317,30 +317,62 @@ def run_sql(host: str, token: str, warehouse_id: str, statement: str) -> dict[st
     return payload
 
 
-def harden_account_users_grants(
-    host: str, token: str, warehouse_id: str, catalog_name: str
-) -> None:
-    """Revoke Default Storage / UI ``account users`` ALL PRIVILEGES on non-gold paths.
+DEPLOYER_PRINCIPAL = "db_deployer"
 
-    Observed as direct grants in information_schema (grantee ``account users``),
-    not as nested membership of data_engineers/data_analysts. Does not touch
-    deployer or reviewed group grants.
+
+def harden_account_users_grants(
+    host: str,
+    token: str,
+    warehouse_id: str,
+    catalog_name: str,
+    engineer: str,
+    analyst: str,
+) -> None:
+    """Preserve USE CATALOG, then revoke catalog-level ``account users`` ALL.
+
+    Default Storage grants ``account users`` ALL PRIVILEGES on the catalog;
+    bronze/silver inherit it (SHOW GRANTS Object Type = CATALOG). Schema/table
+    REVOKEs cannot clear that inheritance. Does not grant the SP any
+    account/workspace-wide privileges.
     """
     if not start_warehouse(host, token, warehouse_id):
-        print("WARNING: warehouse unavailable; skipping account users revoke")
+        print("WARNING: warehouse unavailable; skipping account users harden")
         return
-    statements = [
-        f"REVOKE ALL PRIVILEGES ON CATALOG `{catalog_name}` FROM `account users`",
-        f"REVOKE ALL PRIVILEGES ON SCHEMA `{catalog_name}`.`bronze` FROM `account users`",
-        f"REVOKE ALL PRIVILEGES ON SCHEMA `{catalog_name}`.`silver` FROM `account users`",
-    ]
-    for statement in statements:
+
+    for principal in (engineer, analyst, DEPLOYER_PRINCIPAL):
+        statement = (
+            f"GRANT USE CATALOG ON CATALOG `{catalog_name}` TO `{principal}`"
+        )
+        try:
+            run_sql(host, token, warehouse_id, statement)
+            print(f"Preserved: {statement}")
+        except EnsureError as exc:
+            print(f"WARNING: could not preserve USE CATALOG for {principal!r}: {exc}")
+
+    catalog_revoke = (
+        f"REVOKE ALL PRIVILEGES ON CATALOG `{catalog_name}` FROM `account users`"
+    )
+    try:
+        run_sql(host, token, warehouse_id, catalog_revoke)
+        print(f"Hardened: {catalog_revoke}")
+    except EnsureError as exc:
+        raise EnsureError(
+            f"Catalog-level REVOKE of `account users` failed ({exc}). "
+            "db_deployer lacks MANAGE/Owner on this catalog. As the catalog "
+            "owner, run src/governance/harden_catalog_access.sql once, then "
+            "re-run CI. Do not grant the SP account-wide admin."
+        ) from None
+
+    for schema in ("bronze", "silver"):
+        statement = (
+            f"REVOKE ALL PRIVILEGES ON SCHEMA `{catalog_name}`.`{schema}` "
+            "FROM `account users`"
+        )
         try:
             run_sql(host, token, warehouse_id, statement)
             print(f"Hardened: {statement}")
         except EnsureError as exc:
-            # Schema may not exist yet on first ensure; tables are hardened in the job.
-            print(f"WARNING: harden skipped ({exc})")
+            print(f"WARNING: schema harden skipped ({exc})")
 
 
 def ensure_catalog(
@@ -367,7 +399,9 @@ def ensure_catalog(
         grant_use_catalog_api(host, token, catalog_name, engineer)
         grant_use_catalog_api(host, token, catalog_name, analyst)
         tag_catalog_api(host, token, catalog_name, env, domain, cost_center)
-        harden_account_users_grants(host, token, warehouse_id, catalog_name)
+        harden_account_users_grants(
+            host, token, warehouse_id, catalog_name, engineer, analyst
+        )
         print(f"Ensured existing catalog {catalog_name!r}")
         return
 
@@ -376,7 +410,9 @@ def ensure_catalog(
         grant_use_catalog_api(host, token, catalog_name, engineer)
         grant_use_catalog_api(host, token, catalog_name, analyst)
         tag_catalog_api(host, token, catalog_name, env, domain, cost_center)
-        harden_account_users_grants(host, token, warehouse_id, catalog_name)
+        harden_account_users_grants(
+            host, token, warehouse_id, catalog_name, engineer, analyst
+        )
         print(f"Ensured catalog {catalog_name!r} via Unity Catalog APIs")
         return
     except EnsureError as api_error:
@@ -411,7 +447,9 @@ def ensure_catalog(
                 print(f"WARNING: could not grant to {principal!r}: {exc}")
                 continue
             raise
-    harden_account_users_grants(host, token, warehouse_id, catalog_name)
+    harden_account_users_grants(
+        host, token, warehouse_id, catalog_name, engineer, analyst
+    )
     print(f"Ensured catalog {catalog_name!r} via SQL")
 
 

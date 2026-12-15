@@ -197,18 +197,19 @@ The bundle creates `sheba_sandbox_dev` or `sheba_sandbox_prod`, each with
   gold tables only. It receives no bronze/silver schema or table access.
 - The SCIM bootstrap creates identities only. It contains no grants or
   permissions endpoint.
-- `account users` ALL PRIVILEGES on bronze/silver (seen in verify_grants result 5)
-  is a **direct** platform/UI Default Storage grant, not nested group
-  inheritance. The bundle never grants it; `ensure_catalogs.py` and the
-  medallion bronze/silver tasks `REVOKE ALL PRIVILEGES ... FROM \`account users\``
-  on the catalog, those schemas, and their tables. Deployer and
-  `data_engineers` / `data_analysts` grants are preserved.
+- Default Storage often grants `account users` **ALL PRIVILEGES on the catalog**.
+  Bronze/silver then inherit that grant (`SHOW GRANTS` Object Type = `CATALOG`).
+  Schema/table `REVOKE`s cannot remove it. The bundle never grants `account users`;
+  `ensure_catalogs.py` and the medallion job preserve `USE CATALOG` for
+  `data_engineers`, `data_analysts`, and `db_deployer`, then
+  `REVOKE ALL PRIVILEGES ON CATALOG ... FROM \`account users\``. If `db_deployer`
+  lacks catalog `MANAGE`/`Owner`, run `src/governance/harden_catalog_access.sql`
+  once as the catalog owner (catalog-scoped only; no account-wide SP elevation).
 
-Run `src/governance/verify_grants.sql` in the SQL editor with parameters
-`catalog_name`, `engineer_group`, and `analyst_group`. Inspect the complete
-evidence result. The analyst non-gold, missing-grant, and excess-grant result
-sets must all be empty. Review every broad-principal row against account group
-membership, because SQL information schema cannot expand nested SCIM groups.
+Run `src/governance/verify_grants.sql` with `catalog_name`, `engineer_group`,
+and `analyst_group`. Results 2–4 and 7 must be empty. Result 5 must show no
+`account users` catalog grants. Result 6 must be empty for bronze/silver (check
+`inherited_from` — `CATALOG` means fix the catalog grant first).
 
 Catalogs, schemas, and tables receive plain Unity Catalog tags for `env`,
 `domain`, `cost_center`, and `data_classification`. Runtime-created table tags
