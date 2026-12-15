@@ -81,17 +81,17 @@ jobs:
           exit "$status"
 
   deploy_dev:
-    name: Bootstrap, deploy, and run dev
+    name: Deploy and run dev
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: lint
     runs-on: ubuntu-latest
     environment: dev
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-      DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
-      DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
       DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
+      DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -102,7 +102,41 @@ jobs:
           curl -fsSL "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_amd64.zip" -o /tmp/databricks.zip
           unzip -q /tmp/databricks.zip -d /tmp/databricks
           sudo install /tmp/databricks/databricks /usr/local/bin/databricks
-      - name: Ensure account groups
+      - name: Require workspace OAuth and either SCIM skip or account SCIM inputs
+        shell: bash
+        run: |
+          missing=0
+          for name in DATABRICKS_HOST DATABRICKS_CLIENT_ID DATABRICKS_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is required (workspace OAuth M2M for db_deployer)."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          if [ "${{ vars.DATABRICKS_SKIP_ACCOUNT_SCIM }}" = "true" ]; then
+            echo "DATABRICKS_SKIP_ACCOUNT_SCIM=true — account SCIM will be skipped."
+            echo "Account host/id are not required. Do not invent DATABRICKS_ACCOUNT_ID from a workspace o= value."
+            exit 0
+          fi
+          for name in DATABRICKS_ACCOUNT_HOST DATABRICKS_ACCOUNT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is required when DATABRICKS_SKIP_ACCOUNT_SCIM is not true."
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Skip account SCIM (documented Free Edition limitation)
+        if: vars.DATABRICKS_SKIP_ACCOUNT_SCIM == 'true'
+        run: |
+          echo "::warning::Account SCIM bootstrap skipped. Free Edition has no account console, no account-level APIs, and no SCIM."
+          echo "Expect account groups data_engineers and data_analysts from the manual Add group to workspace fallback (README)."
+          echo "This job does NOT create groups and does NOT switch to workspace-local groups."
+          echo "Bundle UC grants still target those account principal names."
+          echo "Deploy/grants/job success is not assumed; any Databricks error is real evidence."
+      - name: Ensure account groups via SCIM
+        if: vars.DATABRICKS_SKIP_ACCOUNT_SCIM != 'true'
         run: python src/governance/ensure_account_groups.py
       - name: Deploy dev
         run: databricks bundle deploy -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
@@ -110,17 +144,17 @@ jobs:
         run: databricks bundle run medallion_job -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
 
   deploy_prod:
-    name: Bootstrap and deploy prod
+    name: Deploy prod
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: lint
     runs-on: ubuntu-latest
     environment: prod
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-      DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
-      DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
       DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
+      DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -131,7 +165,41 @@ jobs:
           curl -fsSL "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_amd64.zip" -o /tmp/databricks.zip
           unzip -q /tmp/databricks.zip -d /tmp/databricks
           sudo install /tmp/databricks/databricks /usr/local/bin/databricks
-      - name: Ensure account groups
+      - name: Require workspace OAuth and either SCIM skip or account SCIM inputs
+        shell: bash
+        run: |
+          missing=0
+          for name in DATABRICKS_HOST DATABRICKS_CLIENT_ID DATABRICKS_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is required (workspace OAuth M2M for db_deployer)."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          if [ "${{ vars.DATABRICKS_SKIP_ACCOUNT_SCIM }}" = "true" ]; then
+            echo "DATABRICKS_SKIP_ACCOUNT_SCIM=true — account SCIM will be skipped."
+            echo "Account host/id are not required. Do not invent DATABRICKS_ACCOUNT_ID from a workspace o= value."
+            exit 0
+          fi
+          for name in DATABRICKS_ACCOUNT_HOST DATABRICKS_ACCOUNT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is required when DATABRICKS_SKIP_ACCOUNT_SCIM is not true."
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Skip account SCIM (documented Free Edition limitation)
+        if: vars.DATABRICKS_SKIP_ACCOUNT_SCIM == 'true'
+        run: |
+          echo "::warning::Account SCIM bootstrap skipped. Free Edition has no account console, no account-level APIs, and no SCIM."
+          echo "Expect account groups data_engineers and data_analysts from the manual Add group to workspace fallback (README)."
+          echo "This job does NOT create groups and does NOT switch to workspace-local groups."
+          echo "Bundle UC grants still target those account principal names."
+          echo "Deploy/grants/job success is not assumed; any Databricks error is real evidence."
+      - name: Ensure account groups via SCIM
+        if: vars.DATABRICKS_SKIP_ACCOUNT_SCIM != 'true'
         run: python src/governance/ensure_account_groups.py
       - name: Deploy prod without running the job
         run: databricks bundle deploy -t prod --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"

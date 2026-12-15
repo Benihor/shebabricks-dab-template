@@ -9,12 +9,16 @@ job, records per-run telemetry, and manages an AI/BI dashboard.
 This repository does not hide two conflicts between the assignment and the
 current platform:
 
-1. Databricks Free Edition does not provide the account console, account-level
-   APIs, SCIM, or service-principal OAuth M2M. Therefore the required dedicated
-   deployment service principal and account-SCIM bootstrap cannot run in a
-   fresh Free Edition account. The code is complete for an account that supports
-   those features, but Free Edition cannot meet that requirement. Do not create
-   workspace-local groups as a substitute.
+1. Databricks Free Edition has no account console, no account-level APIs, and
+   no SCIM ([Free Edition limitations](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)).
+   Set `DATABRICKS_SKIP_ACCOUNT_SCIM=true` so CI skips account SCIM and does not
+   require an account ID. Deploy auth uses workspace service principal
+   `db_deployer` via OAuth M2M (`DATABRICKS_CLIENT_ID` /
+   `DATABRICKS_CLIENT_SECRET` + `DATABRICKS_HOST`). Account groups
+   `data_engineers` and `data_analysts` are created manually via the workspace
+   **Add group to workspace** dialog (see Free Edition fallback). Workspace-local
+   groups are not used. Deploy, grants, and job success are **not** claimed
+   unless verified in your workspace.
 2. The supplied CSV has 60 rows, two null patient IDs, and one invalid date, but
    its final two records are not byte-for-byte duplicates. `V059` and `V060`
    repeat all six non-ID fields from `V013` and `V027` respectively. Strict
@@ -84,41 +88,83 @@ Record these **non-secret** values:
 Keep `DATABRICKS_CLIENT_SECRET` only in an environment variable or GitHub
 Actions secret. Never put it in a profile committed to this repository.
 
-### Free Edition fallback
+### Free Edition fallback (manual account groups + skipped SCIM)
 
-Official Free Edition limitations currently remove the account API, SCIM,
-account console, and service-principal M2M needed above. If the bootstrap fails,
-retain the exact HTTP error in assignment evidence and manually create
-**account-level** `data_engineers` and `data_analysts` groups in the account UI
-only if that UI is available. Free Edition has no supported account UI for this
-fallback, and workspace-local groups are explicitly not an acceptable
-replacement. Consequently a strict fresh-Free-Edition deployment is blocked,
-not silently downgraded.
+Free Edition has **no account console, no account-level APIs, and no SCIM**. Do
+**not** invent `DATABRICKS_ACCOUNT_ID` from a workspace URL `o=` parameter.
+
+**Manual steps used for this take-home**
+
+1. `DATABRICKS_HOST` — workspace URL.
+2. Dedicated deployment service principal `db_deployer` with an OAuth secret —
+   the assignment’s single documented manual precondition. Store
+   `DATABRICKS_CLIENT_ID` and `DATABRICKS_CLIENT_SECRET` as GitHub environment
+   secrets. CI authenticates to the **workspace** with these OAuth M2M values
+   (not a personal access token, not account-host auth).
+3. `DATABRICKS_WAREHOUSE_ID` — the 2X-Small SQL warehouse ID.
+4. `DATABRICKS_SKIP_ACCOUNT_SCIM=true` — CI skips account SCIM and does not
+   require account host/id.
+5. **Manual account groups (assignment fallback when SCIM is unavailable):** in
+   the workspace UI, use **Add group to workspace** and create
+   `data_engineers` and `data_analysts`. That dialog states it creates a new
+   group **in the account** and adds it to the workspace. These are account
+   groups suitable for Unity Catalog grants, not workspace-local groups.
+   Confirm in the groups list that Source is **Account** (not Workspace).
+
+**Why this matches the assignment**
+
+The assignment allows documenting SCIM failure/unavailability and creating the
+two groups manually. On Free Edition, account SCIM cannot run; the workspace
+**Add group to workspace** flow is the available UI path that still creates
+account-level groups. This repository does **not** create or grant to
+workspace-local groups ([Groups](https://docs.databricks.com/aws/en/admin/users-groups/groups)
+— workspace-local groups cannot receive UC data access).
+
+CI therefore:
+
+- does **not** call SCIM when `DATABRICKS_SKIP_ACCOUNT_SCIM=true`;
+- does **not** create groups in CI and does **not** switch to workspace-local
+  groups;
+- expects the manually created account groups named `data_engineers` and
+  `data_analysts` to already exist;
+- applies Unity Catalog grants in the bundle to those same principal names.
+  **Deploy, grants, and job runs remain unverified until observed in the
+  workspace.**
 
 ## Local commands
 
 Install Databricks CLI **0.295.0**. CLI 0.287 introduced catalog resources, but
 the required `bundle.engine: direct` key was added in 0.295.
 
-Set credentials in your shell without echoing them:
+### Free Edition local auth (workspace OAuth M2M)
+
+```bash
+export DATABRICKS_HOST="https://<workspace-host>"
+export DATABRICKS_CLIENT_ID="<db_deployer-client-id>"
+export DATABRICKS_CLIENT_SECRET="<db_deployer-oauth-secret>"
+export DATABRICKS_WAREHOUSE_ID="<warehouse-id>"
+# Do not set account host/id. Do not run ensure_account_groups.py.
+```
+
+### Account SCIM local auth (non–Free Edition)
+
+Same workspace OAuth exports as above, plus:
 
 ```bash
 export DATABRICKS_ACCOUNT_HOST="https://accounts.cloud.databricks.com"
 export DATABRICKS_ACCOUNT_ID="<account-id>"
-export DATABRICKS_HOST="https://<workspace-host>"
-export DATABRICKS_CLIENT_ID="<service-principal-client-id>"
-export DATABRICKS_CLIENT_SECRET="<secret>"
-export DATABRICKS_WAREHOUSE_ID="<warehouse-id>"
+python src/governance/ensure_account_groups.py
 ```
 
 Then run:
 
 ```bash
-python src/governance/ensure_account_groups.py
 databricks bundle validate -t dev --var "warehouse_id=$DATABRICKS_WAREHOUSE_ID"
 databricks bundle deploy -t dev --var "warehouse_id=$DATABRICKS_WAREHOUSE_ID"
 databricks bundle run medallion_job -t dev --var "warehouse_id=$DATABRICKS_WAREHOUSE_ID"
 ```
+
+Treat those commands as unverified until they succeed in your workspace.
 
 Production is deployment-only:
 
@@ -205,23 +251,37 @@ is not a cloud invoice.
 
 ## GitHub Actions
 
-Create GitHub environment secrets for both `dev` and `prod`:
+### Free Edition (this take-home)
+
+Repository/environment **variables**:
+
+- `DATABRICKS_HOST` — workspace URL
+- `DATABRICKS_WAREHOUSE_ID` — SQL warehouse ID
+- `DATABRICKS_SKIP_ACCOUNT_SCIM` — must be the string `true`
+
+Environment **secrets** (`dev` / `prod`) for `db_deployer`:
 
 - `DATABRICKS_CLIENT_ID`
 - `DATABRICKS_CLIENT_SECRET`
 
-Create repository/environment variables:
+Do **not** set `DATABRICKS_ACCOUNT_HOST` or `DATABRICKS_ACCOUNT_ID` on Free
+Edition. Do **not** use a personal access token for this project. The workflow
+does not require account host/id when the skip flag is `true`. Before the first
+deploy, create account groups `data_engineers` and `data_analysts` with
+**Add group to workspace** as documented above.
 
-- `DATABRICKS_HOST`
-- `DATABRICKS_ACCOUNT_HOST`
-- `DATABRICKS_ACCOUNT_ID`
-- `DATABRICKS_WAREHOUSE_ID`
+### Account with SCIM (non–Free Edition)
+
+Leave `DATABRICKS_SKIP_ACCOUNT_SCIM` unset or not `true`. Then also provide
+variables `DATABRICKS_ACCOUNT_HOST` and `DATABRICKS_ACCOUNT_ID`. CI runs
+`ensure_account_groups.py` before deploy on that path only.
+
+### Behavior
 
 All pull requests, including forks, run Python/CSV/YAML/JSON checks and invoke
 `databricks bundle validate -t dev` without credentials. The workflow accepts
 only the expected “cannot configure default credentials” account boundary after
 the CLI has loaded the bundle schema; any other validation failure fails CI.
-No pull-request job receives the deployment secret. Pushes to `main` bootstrap
-groups, deploy dev, and run the job. `workflow_dispatch` from `main` bootstraps
-groups and deploys prod without running the job. Prod never deploys
-automatically.
+No pull-request job receives deployment secrets. Pushes to `main` deploy dev and
+run the job (SCIM only when not skipped). `workflow_dispatch` from `main`
+deploys prod without running the job. Prod never deploys automatically.
