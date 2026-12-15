@@ -38,12 +38,13 @@ variables:
 targets:
   dev:
     default: true
-    mode: development
+    # production mode keeps schema names exactly bronze/silver/gold (assignment
+    # checks). development mode would prefix them (e.g. dev_db_deployer_bronze).
+    mode: production
     variables:
       env: dev
       catalog_name: sheba_sandbox_dev
     workspace:
-      # development mode requires ~/ (or username) so SP CI can deploy
       root_path: ~/.bundle/${bundle.name}/${bundle.target}
 
   prod:
