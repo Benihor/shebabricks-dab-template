@@ -71,33 +71,92 @@ def oauth_token(host: str, client_id: str, secret: str) -> str:
     return token
 
 
+def http_error_detail(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+    except OSError:
+        return exc.reason
+    # Keep detail short and avoid dumping large payloads.
+    return raw[:500].replace("\n", " ")
+
+
+def api_json(
+    host: str,
+    token: str,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    timeout: int = 60,
+) -> dict[str, Any]:
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(
+        f"{host}{path}",
+        data=data,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            **({"Content-Type": "application/json"} if data is not None else {}),
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            payload = response.read()
+            if not payload:
+                return {}
+            decoded = json.loads(payload)
+    except urllib.error.HTTPError as exc:
+        raise EnsureError(
+            f"{method} {path} returned HTTP {exc.code}: {http_error_detail(exc)}"
+        ) from None
+    except urllib.error.URLError as exc:
+        raise EnsureError(f"{method} {path} connection failed: {exc.reason}") from None
+    if not isinstance(decoded, dict):
+        raise EnsureError(f"{method} {path} returned non-object JSON")
+    return decoded
+
+
+def start_warehouse(host: str, token: str, warehouse_id: str) -> None:
+    path = f"/api/2.0/sql/warehouses/{urllib.parse.quote(warehouse_id)}/start"
+    try:
+        api_json(host, token, "POST", path, {})
+    except EnsureError as exc:
+        # Already running is fine; other errors must surface.
+        if "already" not in str(exc).lower() and "RUNNING" not in str(exc):
+            # 400 with state messages still worth retrying GET.
+            pass
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        info = api_json(
+            host,
+            token,
+            "GET",
+            f"/api/2.0/sql/warehouses/{urllib.parse.quote(warehouse_id)}",
+        )
+        state = str(info.get("state", ""))
+        if state == "RUNNING":
+            return
+        if state in {"STOPPED", "DELETED"}:
+            api_json(host, token, "POST", path, {})
+        time.sleep(3)
+    raise EnsureError(f"SQL warehouse {warehouse_id} did not become RUNNING in time")
+
+
 def run_sql(host: str, token: str, warehouse_id: str, statement: str) -> dict[str, Any]:
-    body = json.dumps(
+    payload = api_json(
+        host,
+        token,
+        "POST",
+        "/api/2.0/sql/statements",
         {
             "warehouse_id": warehouse_id,
             "statement": statement,
             "wait_timeout": "50s",
             "on_wait_timeout": "CANCEL",
-        }
-    ).encode()
-    request = urllib.request.Request(
-        f"{host}/api/2.0/sql/statements",
-        data=body,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
         },
+        timeout=60,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-            payload = json.loads(response.read())
-    except urllib.error.HTTPError as exc:
-        raise EnsureError(
-            f"SQL statement API returned HTTP {exc.code} ({exc.reason})"
-        ) from None
-    except urllib.error.URLError as exc:
-        raise EnsureError(f"SQL statement API connection failed: {exc.reason}") from None
     if not isinstance(payload, dict):
         raise EnsureError("SQL statement API returned non-object JSON")
 
@@ -107,15 +166,13 @@ def run_sql(host: str, token: str, warehouse_id: str, statement: str) -> dict[st
     deadline = time.time() + 90
     while state in {"PENDING", "RUNNING"} and time.time() < deadline:
         time.sleep(2)
-        poll = urllib.request.Request(
-            f"{host}/api/2.0/sql/statements/{urllib.parse.quote(str(statement_id))}",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        payload = api_json(
+            host,
+            token,
+            "GET",
+            f"/api/2.0/sql/statements/{urllib.parse.quote(str(statement_id))}",
+            timeout=30,
         )
-        try:
-            with urllib.request.urlopen(poll, timeout=30) as response:  # noqa: S310
-                payload = json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            raise EnsureError(f"SQL poll returned HTTP {exc.code}") from None
         status = payload.get("status", {}) if isinstance(payload, dict) else {}
         state = status.get("state") if isinstance(status, dict) else None
 
@@ -184,6 +241,7 @@ def main() -> int:
         host, required_env("DATABRICKS_CLIENT_ID"), required_env("DATABRICKS_CLIENT_SECRET")
     )
     warehouse_id = required_env("DATABRICKS_WAREHOUSE_ID")
+    start_warehouse(host, token, warehouse_id)
     ensure_catalog(
         host,
         token,
