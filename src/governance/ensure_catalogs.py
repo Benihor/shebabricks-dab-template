@@ -165,10 +165,17 @@ def grant_use_catalog_api(host: str, token: str, catalog_name: str, principal: s
         )
         print(f"Granted USE CATALOG on {catalog_name!r} to {principal!r}")
     except EnsureError as exc:
-        if "PRINCIPAL_DOES_NOT_EXIST" in str(exc):
+        text = str(exc)
+        if "PRINCIPAL_DOES_NOT_EXIST" in text:
             print(
                 f"WARNING: principal {principal!r} does not exist yet; "
                 "create account groups via Add group to workspace, then re-run."
+            )
+            return
+        if "PERMISSION_DENIED" in text or "does not have MANAGE" in text:
+            print(
+                f"WARNING: cannot grant USE CATALOG to {principal!r} "
+                f"(db_deployer needs MANAGE/Owner on {catalog_name!r}): {exc}"
             )
             return
         raise
