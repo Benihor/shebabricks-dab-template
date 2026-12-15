@@ -155,13 +155,23 @@ def create_catalog_api(host: str, token: str, catalog_name: str, comment: str) -
 
 
 def grant_use_catalog_api(host: str, token: str, catalog_name: str, principal: str) -> None:
-    api_json(
-        host,
-        token,
-        "PATCH",
-        f"/api/2.1/unity-catalog/permissions/catalog/{urllib.parse.quote(catalog_name)}",
-        {"changes": [{"principal": principal, "add": ["USE_CATALOG"]}]},
-    )
+    try:
+        api_json(
+            host,
+            token,
+            "PATCH",
+            f"/api/2.1/unity-catalog/permissions/catalog/{urllib.parse.quote(catalog_name)}",
+            {"changes": [{"principal": principal, "add": ["USE_CATALOG"]}]},
+        )
+        print(f"Granted USE CATALOG on {catalog_name!r} to {principal!r}")
+    except EnsureError as exc:
+        if "PRINCIPAL_DOES_NOT_EXIST" in str(exc):
+            print(
+                f"WARNING: principal {principal!r} does not exist yet; "
+                "create account groups via Add group to workspace, then re-run."
+            )
+            return
+        raise
 
 
 def tag_catalog_api(
@@ -317,6 +327,16 @@ def ensure_catalog(
         raise EnsureError("Group names must be exactly data_engineers and data_analysts")
 
     comment = f"Sheba medallion sandbox ({env}), managed by shebabricks-dab-template."
+    exists = catalog_exists(host, token, catalog_name)
+
+    if exists:
+        print(f"Catalog {catalog_name!r} already exists; skipping create")
+        grant_use_catalog_api(host, token, catalog_name, engineer)
+        grant_use_catalog_api(host, token, catalog_name, analyst)
+        tag_catalog_api(host, token, catalog_name, env, domain, cost_center)
+        print(f"Ensured existing catalog {catalog_name!r}")
+        return
+
     try:
         create_catalog_api(host, token, catalog_name, comment)
         grant_use_catalog_api(host, token, catalog_name, engineer)
@@ -325,14 +345,13 @@ def ensure_catalog(
         print(f"Ensured catalog {catalog_name!r} via Unity Catalog APIs")
         return
     except EnsureError as api_error:
-        print(f"UC API path failed ({api_error}); trying SQL warehouse fallback")
+        print(f"UC API create failed ({api_error}); trying SQL warehouse fallback")
 
     if not start_warehouse(host, token, warehouse_id):
         raise EnsureError(
             "Could not create catalog via UC API, and SQL warehouse serverless is "
-            "unavailable. In Databricks: Settings → SQL warehouses (or Compute) → "
-            "enable Serverless, or create the catalogs in Catalog Explorer with "
-            "'Use default storage', then re-run CI."
+            "unavailable. Create the catalog in Catalog Explorer with "
+            "'Use default storage', grant db_deployer ALL PRIVILEGES on it, then re-run CI."
         ) from None
 
     run_sql(host, token, warehouse_id, f"CREATE CATALOG IF NOT EXISTS `{catalog_name}`")
@@ -344,18 +363,19 @@ def ensure_catalog(
         f"'env' = '{env}', 'domain' = '{domain}', "
         f"'cost_center' = '{cost_center}', 'data_classification' = 'internal')",
     )
-    run_sql(
-        host,
-        token,
-        warehouse_id,
-        f"GRANT USE CATALOG ON CATALOG `{catalog_name}` TO `{engineer}`",
-    )
-    run_sql(
-        host,
-        token,
-        warehouse_id,
-        f"GRANT USE CATALOG ON CATALOG `{catalog_name}` TO `{analyst}`",
-    )
+    for principal in (engineer, analyst):
+        try:
+            run_sql(
+                host,
+                token,
+                warehouse_id,
+                f"GRANT USE CATALOG ON CATALOG `{catalog_name}` TO `{principal}`",
+            )
+        except EnsureError as exc:
+            if "PRINCIPAL_DOES_NOT_EXIST" in str(exc) or "does not exist" in str(exc).lower():
+                print(f"WARNING: could not grant to {principal!r}: {exc}")
+                continue
+            raise
     print(f"Ensured catalog {catalog_name!r} via SQL")
 
 
