@@ -63,8 +63,10 @@ needs:
 
 - **Account admin** to call the account Groups SCIM API. Databricks does not
   currently expose a narrower account role for account-level group creation.
-- Workspace access plus write/manage permission on
-  `/Workspace/Shared/.bundle/shebabricks-dab-template`.
+- Workspace access plus write/manage permission on the bundle root: for `dev`
+  (`mode: development`) that is the deploying identity’s
+  `~/.bundle/shebabricks-dab-template/dev`; for `prod` it is
+  `/Workspace/Shared/.bundle/shebabricks-dab-template/prod`.
 - `CREATE CATALOG` on the metastore (and ownership/management of the two
   bundle-created catalogs), plus permission to grant the reviewed privileges.
 - Permission to create/run jobs and dashboards, and `CAN USE` on the existing
