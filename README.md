@@ -17,8 +17,12 @@ current platform:
    `DATABRICKS_CLIENT_SECRET` + `DATABRICKS_HOST`). Account groups
    `data_engineers` and `data_analysts` are created manually via the workspace
    **Add group to workspace** dialog (see Free Edition fallback). Workspace-local
-   groups are not used. Deploy, grants, and job success are **not** claimed
-   unless verified in your workspace.
+   groups are not used. Catalogs are created with
+   `src/governance/ensure_catalogs.py` (SQL) because the Catalogs API cannot
+   create Default Storage catalogs on Free Edition. **Jobs** also require
+   workspace **Verify identity** (LinkedIn) or Databricks returns a misleading
+   `Organization ... cancelled or is not active yet` on job create. Deploy,
+   grants, and job success are **not** claimed unless verified in your workspace.
 2. The supplied CSV has 60 rows, two null patient IDs, and one invalid date, but
    its final two records are not byte-for-byte duplicates. `V059` and `V060`
    repeat all six non-ID fields from `V013` and `V027` respectively. Strict

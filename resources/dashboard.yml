@@ -5,6 +5,6 @@ resources:
       file_path: ../src/dashboard/finops.lvdash.json
       warehouse_id: ${var.warehouse_id}
       embed_credentials: false
-      permissions:
-        - level: CAN_VIEW
-          group_name: ${var.analyst_group}
+      # Lakeview dashboard ACL levels via bundle permissions are unreliable on
+      # Free Edition (CAN_VIEW returned Unhandled Permission level). Share in UI
+      # if needed; UC gold grants still protect data access.

@@ -92,6 +92,7 @@ jobs:
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
       DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
+      DATABRICKS_WAREHOUSE_ID: ${{ vars.DATABRICKS_WAREHOUSE_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -106,7 +107,7 @@ jobs:
         shell: bash
         run: |
           missing=0
-          for name in DATABRICKS_HOST DATABRICKS_CLIENT_ID DATABRICKS_CLIENT_SECRET; do
+          for name in DATABRICKS_HOST DATABRICKS_CLIENT_ID DATABRICKS_CLIENT_SECRET DATABRICKS_WAREHOUSE_ID; do
             if [ -z "${!name}" ]; then
               echo "::error::$name is required (workspace OAuth M2M for db_deployer)."
               missing=1
@@ -134,10 +135,15 @@ jobs:
           echo "Expect account groups data_engineers and data_analysts from the manual Add group to workspace fallback (README)."
           echo "This job does NOT create groups and does NOT switch to workspace-local groups."
           echo "Bundle UC grants still target those account principal names."
-          echo "Deploy/grants/job success is not assumed; any Databricks error is real evidence."
+          echo "If jobs fail with 'Organization ... cancelled or is not active yet', verify identity (LinkedIn) in the workspace top bar."
       - name: Ensure account groups via SCIM
         if: vars.DATABRICKS_SKIP_ACCOUNT_SCIM != 'true'
         run: python src/governance/ensure_account_groups.py
+      - name: Ensure catalogs via SQL (Free Edition Default Storage)
+        run: >
+          python src/governance/ensure_catalogs.py
+          --catalog-name sheba_sandbox_dev
+          --env dev
       - name: Deploy dev
         run: databricks bundle deploy -t dev --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"
       - name: Run medallion job
@@ -155,6 +161,7 @@ jobs:
       DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       DATABRICKS_ACCOUNT_HOST: ${{ vars.DATABRICKS_ACCOUNT_HOST }}
       DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID }}
+      DATABRICKS_WAREHOUSE_ID: ${{ vars.DATABRICKS_WAREHOUSE_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -169,7 +176,7 @@ jobs:
         shell: bash
         run: |
           missing=0
-          for name in DATABRICKS_HOST DATABRICKS_CLIENT_ID DATABRICKS_CLIENT_SECRET; do
+          for name in DATABRICKS_HOST DATABRICKS_CLIENT_ID DATABRICKS_CLIENT_SECRET DATABRICKS_WAREHOUSE_ID; do
             if [ -z "${!name}" ]; then
               echo "::error::$name is required (workspace OAuth M2M for db_deployer)."
               missing=1
@@ -197,9 +204,14 @@ jobs:
           echo "Expect account groups data_engineers and data_analysts from the manual Add group to workspace fallback (README)."
           echo "This job does NOT create groups and does NOT switch to workspace-local groups."
           echo "Bundle UC grants still target those account principal names."
-          echo "Deploy/grants/job success is not assumed; any Databricks error is real evidence."
+          echo "If jobs fail with 'Organization ... cancelled or is not active yet', verify identity (LinkedIn) in the workspace top bar."
       - name: Ensure account groups via SCIM
         if: vars.DATABRICKS_SKIP_ACCOUNT_SCIM != 'true'
         run: python src/governance/ensure_account_groups.py
+      - name: Ensure catalogs via SQL (Free Edition Default Storage)
+        run: >
+          python src/governance/ensure_catalogs.py
+          --catalog-name sheba_sandbox_prod
+          --env prod
       - name: Deploy prod without running the job
         run: databricks bundle deploy -t prod --var "warehouse_id=${{ vars.DATABRICKS_WAREHOUSE_ID }}"

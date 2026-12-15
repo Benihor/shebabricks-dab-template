@@ -1,20 +1,11 @@
 resources:
-  catalogs:
-    sandbox:
-      name: ${var.catalog_name}
-      comment: Sheba medallion sandbox (${var.env}), managed by ${bundle.name}.
-      grants:
-        - principal: ${var.engineer_group}
-          privileges:
-            - USE_CATALOG
-        - principal: ${var.analyst_group}
-          privileges:
-            - USE_CATALOG
-
+  # Catalogs are created by src/governance/ensure_catalogs.py (SQL) because the
+  # Unity Catalog Catalogs API cannot create Default Storage catalogs on Free
+  # Edition. Schemas remain declarative bundle resources.
   schemas:
     bronze:
       name: bronze
-      catalog_name: ${resources.catalogs.sandbox.name}
+      catalog_name: ${var.catalog_name}
       comment: Raw source-aligned visit data.
       grants:
         - principal: ${var.engineer_group}
@@ -24,7 +15,7 @@ resources:
 
     silver:
       name: silver
-      catalog_name: ${resources.catalogs.sandbox.name}
+      catalog_name: ${var.catalog_name}
       comment: Validated and deduplicated visit data.
       grants:
         - principal: ${var.engineer_group}
@@ -34,7 +25,7 @@ resources:
 
     gold:
       name: gold
-      catalog_name: ${resources.catalogs.sandbox.name}
+      catalog_name: ${var.catalog_name}
       comment: Analyst-ready aggregates and operational telemetry.
       grants:
         - principal: ${var.engineer_group}
