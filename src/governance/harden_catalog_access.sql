@@ -19,6 +19,7 @@ GRANT USE CATALOG ON CATALOG `sheba_sandbox_dev` TO `data_analysts`;
 -- 2. Preserve deployment permissions for db_deployer (Application ID) on this catalog only.
 GRANT USE CATALOG ON CATALOG `sheba_sandbox_dev` TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 GRANT CREATE SCHEMA ON CATALOG `sheba_sandbox_dev` TO `2a1b8c4d-d62e-4720-9112-224917098808`;
+GRANT APPLY TAG ON CATALOG `sheba_sandbox_dev` TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 GRANT USE SCHEMA, CREATE TABLE ON SCHEMA `sheba_sandbox_dev`.`bronze`
   TO `2a1b8c4d-d62e-4720-9112-224917098808`;
 GRANT USE SCHEMA, CREATE TABLE ON SCHEMA `sheba_sandbox_dev`.`silver`

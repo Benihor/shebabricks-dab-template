@@ -58,20 +58,25 @@ def apply_tags(
     assignments = ", ".join(
         f"{sql_string(key)} = {sql_string(value)}" for key, value in tags.items()
     )
-    spark.sql(f"ALTER {object_type} {object_name} SET TAGS ({assignments})")
+    try:
+        spark.sql(f"ALTER {object_type} {object_name} SET TAGS ({assignments})")
+    except Exception as exc:  # noqa: BLE001 — UC APPLY TAG gaps after account users revoke
+        message = str(exc)
+        if "PERMISSION_DENIED" in message or "APPLY TAG" in message:
+            print(f"WARNING: could not tag {object_type} {object_name}: {exc}")
+            return
+        raise
 
 
 def tag_governance_objects(spark: SparkSession, args: argparse.Namespace) -> None:
+    """Tag schemas owned/managed by the job.
+
+    Catalog-level SET TAGS requires APPLY TAG (or MANAGE) on the catalog. After
+    removing Default Storage ``account users`` ALL, db_deployer often lacks that
+    privilege; catalog tags stay with ensure_catalogs / owner. Schema tags still
+    run here when the SP can alter those schemas.
+    """
     catalog = identifier(args.catalog)
-    apply_tags(
-        spark,
-        "CATALOG",
-        catalog,
-        env=args.env,
-        domain=args.domain,
-        cost_center=args.cost_center,
-        classification="internal",
-    )
     for schema, classification in (
         ("bronze", "restricted"),
         ("silver", "restricted"),
